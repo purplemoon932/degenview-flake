@@ -1,0 +1,79 @@
+name: Update DegenView
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: update-degenview
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Detect update
+        id: detect
+        run: bash .github/scripts/detect-update.sh
+
+      - name: Install Nix
+        if: steps.detect.outputs.update == 'true'
+        uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ github.token }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Prepare update
+        if: steps.detect.outputs.update == 'true'
+        run: bash .github/scripts/prepare-update.sh
+
+      - name: Check package
+        if: steps.detect.outputs.update == 'true'
+        run: bash .github/scripts/check-package.sh
+
+      - name: Commit update
+        if: steps.detect.outputs.update == 'true'
+        env:
+          BRANCH: ${{ steps.detect.outputs.branch }}
+          CURRENT: ${{ steps.detect.outputs.current }}
+          LATEST: ${{ steps.detect.outputs.latest }}
+        run: bash .github/scripts/commit-update.sh
+
+      - name: Create draft PR
+        if: steps.detect.outputs.update == 'true'
+        env:
+          BRANCH: ${{ steps.detect.outputs.branch }}
+          CURRENT: ${{ steps.detect.outputs.current }}
+          LATEST: ${{ steps.detect.outputs.latest }}
+          RELEASE: ${{ steps.detect.outputs.release }}
+          ARCHIVE_URL: ${{ steps.detect.outputs.archive_url }}
+          REPO: ${{ github.repository }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+        run: bash .github/scripts/create-pr.sh
+
+      - name: Report failure
+        if: failure()
+        continue-on-error: true
+        env:
+          LATEST: ${{ steps.detect.outputs.latest }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash .github/scripts/report-failure.sh
